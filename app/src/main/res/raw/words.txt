@@ -1,0 +1,10 @@
+apple - elma
+house - ev
+water - su
+book - kitap
+friend - arkadaş
+school - okul
+car - araba
+table - masa
+window - pencere
+door - kapı

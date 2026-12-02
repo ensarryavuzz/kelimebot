@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import java.util.Locale
 
 class BotService : AccessibilityService() {
@@ -17,9 +18,11 @@ class BotService : AccessibilityService() {
     private val h = Handler(Looper.getMainLooper())
 
     // Hız ayarları (ms). Oyun dokunuşları kaçırıyorsa artır.
-    private val TAP_GAP = 40L      // iki dokunuş arası
-    private val AFTER_TAP = 250L   // dokunuştan sonra ekranı tekrar okuma gecikmesi
-    private val IDLE = 150L        // eşleşme bulunamazsa tekrar tarama aralığı
+    private val TAP_GAP = 60L
+    private val AFTER_TAP = 450L
+    private val IDLE = 300L
+
+    private var lastToast = 0L
 
     override fun onServiceConnected() {
         resources.openRawResource(R.raw.words).bufferedReader().useLines { lines ->
@@ -31,6 +34,7 @@ class BotService : AccessibilityService() {
                 }
             }
         }
+        say("Kelime Bot hazır: ${dict.size} kelime yüklendi", true)
         next(500)
     }
 
@@ -39,44 +43,52 @@ class BotService : AccessibilityService() {
 
     private fun next(ms: Long) { h.postDelayed({ solve() }, ms) }
 
+    // Teşhis mesajı: en fazla 3 saniyede bir gösterilir
+    private fun say(msg: String, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (force || now - lastToast > 3000) {
+            lastToast = now
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun solve() {
         val root = rootInActiveWindow
-        if (root == null || root.packageName == packageName) { next(IDLE); return }
+        if (root == null) { say("Ekran okunamadı (root yok)"); next(IDLE); return }
+        if (root.packageName == packageName) { next(IDLE); return }
 
-        val w = resources.displayMetrics.widthPixels
-        val left = ArrayList<Pair<String, Rect>>()
-        val right = ArrayList<Pair<String, Rect>>()
-        collect(root, w, left, right)
+        val items = ArrayList<Pair<String, Rect>>()
+        collect(root, items)
 
         val taps = ArrayList<Rect>()
         val used = HashSet<Int>()
-        for ((en, rl) in left) {
-            val meanings = dict[en.lowercase(Locale.ENGLISH)] ?: continue
-            val i = right.indices.firstOrNull {
-                it !in used && right[it].first.lowercase(TR) in meanings
+        for (i in items.indices) {
+            if (i in used) continue
+            val meanings = dict[items[i].first.lowercase(Locale.ENGLISH)] ?: continue
+            val j = items.indices.firstOrNull {
+                it != i && it !in used && items[it].first.lowercase(TR) in meanings
             } ?: continue
-            used.add(i)
-            taps.add(rl)
-            taps.add(right[i].second)
+            used.add(i); used.add(j)
+            taps.add(items[i].second)
+            taps.add(items[j].second)
         }
+
+        say("Okunan yazı: ${items.size}, eşleşen çift: ${taps.size / 2}")
 
         if (taps.isEmpty()) { next(IDLE); return }
         tap(taps)
     }
 
-    private fun collect(
-        n: AccessibilityNodeInfo?, w: Int,
-        left: MutableList<Pair<String, Rect>>,
-        right: MutableList<Pair<String, Rect>>
-    ) {
+    private fun collect(n: AccessibilityNodeInfo?, out: MutableList<Pair<String, Rect>>) {
         if (n == null) return
         val t = (n.text ?: n.contentDescription)?.toString()?.trim()
-        if (!t.isNullOrEmpty() && n.isVisibleToUser) {
+        if (!t.isNullOrEmpty() && n.isEnabled) {
             val r = Rect()
             n.getBoundsInScreen(r)
-            if (r.centerX() < w / 2) left.add(t to r) else right.add(t to r)
+            val dup = out.any { it.first == t && it.second == r }
+            if (!dup && r.width() > 0 && r.height() > 0) out.add(t to r)
         }
-        for (i in 0 until n.childCount) collect(n.getChild(i), w, left, right)
+        for (i in 0 until n.childCount) collect(n.getChild(i), out)
     }
 
     // Tüm dokunuşlar tek harekette, sırayla gönderilir (en fazla 10 dokunuş = 5 çift)
@@ -84,7 +96,7 @@ class BotService : AccessibilityService() {
         val b = GestureDescription.Builder()
         points.take(10).forEachIndexed { i, r ->
             val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
-            b.addStroke(GestureDescription.StrokeDescription(p, i * TAP_GAP, 20L))
+            b.addStroke(GestureDescription.StrokeDescription(p, i * TAP_GAP, 30L))
         }
         val ok = dispatchGesture(b.build(), object : GestureResultCallback() {
             override fun onCompleted(g: GestureDescription?) { next(AFTER_TAP) }

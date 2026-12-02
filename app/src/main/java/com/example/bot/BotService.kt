@@ -17,13 +17,17 @@ class BotService : AccessibilityService() {
 
     // ---------------- AYARLAR (ms) ----------------
     private val TARGET_PKG: String? = "com.duolingo" // null yaparsan her uygulamada çalışır
-    private val TAP_GAP = 60L        // bir dokunuştan diğerine
+    private val BASE_GAP = 60L       // bir dokunuştan diğerine (başlangıç; hata olursa otomatik artar)
+    private val GAP_MAX = 140L
+    private val MAX_TRIES = 5        // aynı çifti en çok kaç kez dene
+    private val TRY_DECAY = 2500L    // bu süre sonra çiftin deneme hakkı sıfırlanır (kalıcı yasak YOK)
+    private val UNSETTLE_MAX = 350L  // ekran hiç oturmasa bile en çok bu kadar bekle
     private val TAP_DUR = 30L        // dokunuş süresi
     private val POLL = 40L           // ekranın oturmasını beklerken tarama aralığı
     private val IDLE = 150L          // yapılacak iş yokken tarama aralığı
     private val SETTLE_MAX = 700L    // dokunuş sonrası kelimelerin gitmesi için en çok bekleme
     private val BTN_WAIT = 600L      // buton tıklaması sonrası bekleme
-    private val GUESS_AFTER = 1200L  // gerçekten belirsiz çift için tahmin süresi
+    private val GUESS_AFTER = 700L  // gerçekten belirsiz çift için tahmin süresi
     private val WATCHDOG = 3000L     // jest geri dönmezse döngüyü canlandır
     private val MAX_PAIRS = 5
     private val DEBUG_TOAST = true
@@ -43,6 +47,9 @@ class BotService : AccessibilityService() {
     private var tapAt = 0L
     private var ambSince = 0L
     private val tries = HashMap<String, Int>()
+    private val triedAt = HashMap<String, Long>()
+    private var gap = BASE_GAP
+    private var unsettledSince = 0L
     private var lastToast = 0L
 
     override fun onServiceConnected() {
@@ -97,6 +104,16 @@ class BotService : AccessibilityService() {
     private fun isButtonText(t: String): Boolean =
         t == "devam et" || t.endsWith("düzeye devam et") || t.startsWith("başlat")
 
+    private fun eligible(k: String, now: Long): Boolean {
+        val t = tries[k] ?: 0
+        if (t < MAX_TRIES) return true
+        if (now - (triedAt[k] ?: 0L) > TRY_DECAY) { tries.remove(k); triedAt.remove(k); return true }
+        return false
+    }
+
+    private fun isGone(t: Item, items: List<Item>) =
+        items.none { it.key == t.key && Rect.intersects(it.rect, t.rect) }
+
     private fun pk(a: Item, b: Item) =
         "${a.key}|${b.key}|${a.rect.flattenToString()}|${b.rect.flattenToString()}"
 
@@ -137,20 +154,30 @@ class BotService : AccessibilityService() {
 
         val p = pending
         if (p != null) {
-            val gone = p.all { t -> items.none { it.key == t.key && Rect.intersects(it.rect, t.rect) } }
-            if (!gone && now - tapAt < SETTLE_MAX) { prevSig = sig; next(POLL); return }
-            if (gone) pendingKeys.forEach { tries.remove(it) }
+            val goneFlags = (0 until p.size / 2).map { i -> isGone(p[2 * i], items) && isGone(p[2 * i + 1], items) }
+            val allGone = goneFlags.all { it }
+            if (!allGone && now - tapAt < SETTLE_MAX) { prevSig = sig; next(POLL); return }
+            goneFlags.forEachIndexed { i, g ->
+                if (g) { tries.remove(pendingKeys[i]); triedAt.remove(pendingKeys[i]) }
+            }
+            // dokunuşlar boşa gittiyse yavaşla, her şey yolundaysa tekrar hızlan
+            gap = if (allGone) maxOf(BASE_GAP, gap - 10) else minOf(GAP_MAX, gap + 30)
             pending = null
         }
 
-        // 3) Ekran oturmuş mu? (animasyon sırasında asla dokunma)
-        if (sig != prevSig) { prevSig = sig; ambSince = 0; next(POLL); return }
+        // 3) Ekran oturmuş mu? (en çok UNSETTLE_MAX bekle, sonsuza kadar bekleme)
+        if (sig != prevSig) {
+            prevSig = sig; ambSince = 0
+            if (unsettledSince == 0L) unsettledSince = now
+            if (now - unsettledSince < UNSETTLE_MAX) { next(POLL); return }
+        }
+        unsettledSince = 0
 
         // 4) Eşleştir
         val res = resolve(items)
-        var pairs = res.pairs.filter { (a, b) -> (tries[pk(items[a], items[b])] ?: 0) < 2 }
+        var pairs = res.pairs.filter { (a, b) -> eligible(pk(items[a], items[b]), now) }
 
-        if (pairs.isEmpty() && res.guess != null) {
+        if (pairs.isEmpty() && res.pairs.isEmpty() && res.guess != null) {
             if (ambSince == 0L) ambSince = now
             if (now - ambSince >= GUESS_AFTER) { pairs = listOf(res.guess); ambSince = 0 }
         }
@@ -165,7 +192,7 @@ class BotService : AccessibilityService() {
         }
 
         // 5) Dokun
-        if (tries.size > 50) tries.clear()
+        if (tries.size > 50) { tries.clear(); triedAt.clear() }
         val maxPairs = minOf(MAX_PAIRS, GestureDescription.getMaxStrokeCount() / 2)
         val chosen = pairs.sortedBy { items[it.first].rect.top }.take(maxPairs)
         val rects = ArrayList<Rect>()
@@ -176,6 +203,7 @@ class BotService : AccessibilityService() {
             tapped.add(items[a]); tapped.add(items[b])
             val k = pk(items[a], items[b])
             tries[k] = (tries[k] ?: 0) + 1
+            triedAt[k] = now
             keys.add(k)
         }
         pending = tapped
@@ -189,7 +217,7 @@ class BotService : AccessibilityService() {
     private fun pressButton(r: Rect) {
         pending = null
         prevSig = null
-        tries.clear()
+        tries.clear(); triedAt.clear()
         say("Butona tıklanıyor")
         gesture(listOf(r)) { next(BTN_WAIT) }
     }
@@ -252,7 +280,9 @@ class BotService : AccessibilityService() {
                     } else {
                         val key = fold(raw)
                         // aynı kelime iç içe iki düğümde görünürse tek say
-                        if (key.isNotEmpty() && items.none { it.key == key && Rect.intersects(it.rect, r) }) {
+                        // "KOMBO x3" gibi sayaçları ve tek harfli artıkları kelime sayma
+                        val noise = (key.startsWith("kombo") || key.startsWith("combo") || key.length < 2) && !rel.containsKey(key)
+                        if (key.isNotEmpty() && !noise && items.none { it.key == key && Rect.intersects(it.rect, r) }) {
                             val col = if (r.centerX() < rootRect.centerX()) 0 else 1
                             items.add(Item(raw.trim(), key, r, col))
                         }
@@ -268,7 +298,7 @@ class BotService : AccessibilityService() {
         val b = GestureDescription.Builder()
         rects.forEachIndexed { i, r ->
             val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
-            b.addStroke(GestureDescription.StrokeDescription(path, i * TAP_GAP, TAP_DUR))
+            b.addStroke(GestureDescription.StrokeDescription(path, i * gap, TAP_DUR))
         }
         val cb = object : GestureResultCallback() {
             override fun onCompleted(g: GestureDescription?) { onDone() }

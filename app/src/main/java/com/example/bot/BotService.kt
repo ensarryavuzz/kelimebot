@@ -18,9 +18,9 @@ class BotService : AccessibilityService() {
     private val h = Handler(Looper.getMainLooper())
 
     // Hız ayarları (ms). Oyun dokunuşları kaçırıyorsa artır.
-    private val TAP_GAP = 350L      // bir çiftin iki dokunuşu arası
-    private val AFTER_TAP = 1000L   // dokunuştan sonra ekranı tekrar okuma gecikmesi
-    private val IDLE = 600L         // eşleşme bulunamazsa tekrar tarama aralığı
+    private val TAP_GAP = 120L      // bir çiftin iki dokunuşu arası
+    private val AFTER_TAP = 600L   // dokunuştan sonra ekranı tekrar okuma gecikmesi
+    private val IDLE = 300L         // eşleşme bulunamazsa tekrar tarama aralığı
     private val MAX_PAIRS = 1       // her taramada kaç çift (1 = en güvenli)
 
     private var lastToast = 0L

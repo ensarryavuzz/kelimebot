@@ -252,6 +252,17 @@ class BotService : AccessibilityService() {
                     alive[i] = false
                     alive[only] = false
                     changed = true
+                } else if (cnt >= 2) {
+                    // Adayların hepsi aynı kelimeyse (ör. iki tane "kapı") birbirinin eşi olduğu için
+                    // hangisini seçsen doğrudur: bekleme/tahmin yok, hemen eşleştir.
+                    val cands = adj[i].filter { alive[it] }
+                    if (cands.all { items[it].key == items[cands[0]].key }) {
+                        val pick = cands.minByOrNull { tries[pk(items[i], items[it])] ?: 0 }!!
+                        pairs.add(i to pick)
+                        alive[i] = false
+                        alive[pick] = false
+                        changed = true
+                    }
                 }
             }
         }

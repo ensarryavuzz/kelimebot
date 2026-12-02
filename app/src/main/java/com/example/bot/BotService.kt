@@ -18,9 +18,10 @@ class BotService : AccessibilityService() {
     private val h = Handler(Looper.getMainLooper())
 
     // Hız ayarları (ms). Oyun dokunuşları kaçırıyorsa artır.
-    private val TAP_GAP = 60L
-    private val AFTER_TAP = 450L
-    private val IDLE = 300L
+    private val TAP_GAP = 350L      // bir çiftin iki dokunuşu arası
+    private val AFTER_TAP = 1000L   // dokunuştan sonra ekranı tekrar okuma gecikmesi
+    private val IDLE = 600L         // eşleşme bulunamazsa tekrar tarama aralığı
+    private val MAX_PAIRS = 1       // her taramada kaç çift (1 = en güvenli)
 
     private var lastToast = 0L
 
@@ -74,6 +75,7 @@ class BotService : AccessibilityService() {
         }
 
         say("Okunan yazı: ${items.size}, eşleşen çift: ${taps.size / 2}")
+        while (taps.size > MAX_PAIRS * 2) taps.removeAt(taps.size - 1)
 
         if (taps.isEmpty()) { next(IDLE); return }
         tap(taps)
@@ -94,7 +96,7 @@ class BotService : AccessibilityService() {
     // Tüm dokunuşlar tek harekette, sırayla gönderilir (en fazla 10 dokunuş = 5 çift)
     private fun tap(points: List<Rect>) {
         val b = GestureDescription.Builder()
-        points.take(10).forEachIndexed { i, r ->
+        points.take(MAX_PAIRS * 2).forEachIndexed { i, r ->
             val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
             b.addStroke(GestureDescription.StrokeDescription(p, i * TAP_GAP, 30L))
         }

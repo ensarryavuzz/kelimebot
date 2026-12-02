@@ -21,7 +21,7 @@ class BotService : AccessibilityService() {
     private val TAP_GAP = 60L      // bir çiftin iki dokunuşu arası
     private val AFTER_TAP = 450L   // dokunuştan sonra ekranı tekrar okuma gecikmesi
     private val IDLE = 300L         // eşleşme bulunamazsa tekrar tarama aralığı
-    private val MAX_PAIRS = 1       // her taramada kaç çift (1 = en güvenli)
+    private val MAX_PAIRS = 5       // her taramada kaç çift (1 = en güvenli)
 
     private var lastToast = 0L
 

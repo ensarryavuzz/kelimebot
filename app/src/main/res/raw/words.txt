@@ -533,3 +533,6 @@ street - cadde
 quiet - sakin
 customs - gümrük
 nice - güzel
+japonya - japan
+ünlü - famous
+işlek - busy

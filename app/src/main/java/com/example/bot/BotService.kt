@@ -174,7 +174,7 @@ class BotService : AccessibilityService() {
         unsettledSince = 0
 
         // 4) Eşleştir
-        val res = resolve(items)
+        val res = resolve(items, rootRect.width())
         var pairs = res.pairs.filter { (a, b) -> eligible(pk(items[a], items[b]), now) }
 
         if (pairs.isEmpty() && res.pairs.isEmpty() && res.guess != null) {
@@ -187,6 +187,9 @@ class BotService : AccessibilityService() {
             val unknown = items.filter { !rel.containsKey(it.key) && it.rect.width() < rootRect.width() * 0.48 }
                 .take(4).joinToString(", ") { it.text }
             if (unknown.isNotEmpty()) say("Sözlükte yok: $unknown")
+            else if (res.pairs.isNotEmpty()) say("Bekleyen çift var, tekrar denenecek")
+            else say("Eşleşme bulunamadı: " + items.filter { it.rect.width() < rootRect.width() * 0.48 }
+                .take(6).joinToString(", ") { it.text + "[" + it.col + "]" })
             next(IDLE)
             return
         }
@@ -222,7 +225,7 @@ class BotService : AccessibilityService() {
         gesture(listOf(r)) { next(BTN_WAIT) }
     }
 
-    private fun resolve(items: List<Item>): Resolution {
+    private fun resolve(items: List<Item>, rootW: Int): Resolution {
         val n = items.size
         val adj = Array(n) { ArrayList<Int>() }
         for (i in 0 until n) {
@@ -253,13 +256,34 @@ class BotService : AccessibilityService() {
             }
         }
 
-        // Geriye kalan çok adaylı kelimeler: en az adaylı olandan tahmin önerisi
+        // Eleme: geriye her sütundan tam 1 kutucuk kaldıysa (sözlükte olsun olmasın) onlar eşleşir.
+        // Oyunun son çifti sözlükte eksik/belirsiz olsa bile böylece çözülür.
+        val left = (0 until n).filter { alive[it] && items[it].col == 0 && items[it].rect.width() < rootW * 0.48 }
+        val right = (0 until n).filter { alive[it] && items[it].col == 1 && items[it].rect.width() < rootW * 0.48 }
+        if (left.size == 1 && right.size == 1) {
+            val a = items[left[0]].rect
+            val b = items[right[0]].rect
+            val sameSize = Math.abs(a.height() - b.height()) <= a.height() * 0.3 &&
+                Math.abs(a.width() - b.width()) <= a.width() * 0.4
+            if (sameSize) {
+                pairs.add(left[0] to right[0])
+                alive[left[0]] = false
+                alive[right[0]] = false
+            }
+        }
+
+        // Geriye kalan çok adaylı kelimeler: en az adaylı olandan tahmin önerisi.
+        // Aynı yanlış tahmini tekrarlamamak için en az denenen adayı seç.
         var guess: Pair<Int, Int>? = null
         var best = Int.MAX_VALUE
         for (i in 0 until n) {
             if (!alive[i]) continue
             val c = adj[i].filter { alive[it] }
-            if (c.size >= 2 && c.size < best) { best = c.size; guess = i to c[0] }
+            if (c.size >= 2 && c.size < best) {
+                best = c.size
+                val j = c.minByOrNull { tries[pk(items[i], items[it])] ?: 0 }!!
+                guess = i to j
+            }
         }
         return Resolution(pairs, guess)
     }
